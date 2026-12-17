@@ -3,13 +3,16 @@ import { RendererType } from 'pixi.js';
 import type { Application, Renderer, WebGLRenderer, WebGPURenderer } from 'pixi.js';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { gpuCull } from '~/core/cull';
+import type { DrawPipe } from '~/core/DrawPipe';
 import { ColorCubeTexture } from '~/core/textures/ColorCubeTexture';
+import { GrassPipe } from '~/extras/grass/GrassPipe';
 import { CubeGeometry } from '~/geometry/CubeGeometry';
 import { PlaneGeometry } from '~/geometry/PlaneGeometry';
 import { SphereGeometry } from '~/geometry/SphereGeometry';
 import { FlatMaterial } from '~/materials/flat/FlatMaterial';
 import { Material3D } from '~/materials/pbr/Material3D';
+import { gpuCull } from '~/pipes/mesh/cull';
+import { AmbientLight } from '~/scene/lights/AmbientLight';
 import { DirectionalLight } from '~/scene/lights/DirectionalLight';
 import { Mesh3D } from '~/scene/Mesh3D';
 import { View3D } from '~/scene/View3D';
@@ -47,12 +50,13 @@ for (const preference of ['webgpu', 'webgl'] as const) {
     async function withView(
       id: string,
       run: (app: Application<Renderer>, view3d: View3D) => Promise<void>,
+      pipes?: DrawPipe[],
     ): Promise<void> {
       const app = await getApp<Renderer>({
         id: `context-restore-${id}-${preference}`,
         appOptions: { preference, width: SIZE, height: SIZE, resolution: 1, backgroundColor: 0, autoStart: false },
       });
-      const view3d = new View3D({ width: SIZE, height: SIZE, shadowQuality: 'low' });
+      const view3d = new View3D({ width: SIZE, height: SIZE, shadowQuality: 'low', pipes });
       view3d.camera.position.set(0, 0, 3);
       app.stage.addChild(view3d);
       try {
@@ -124,6 +128,27 @@ for (const preference of ['webgpu', 'webgl'] as const) {
         await loseAndRestoreContext(app.renderer);
         expect(differingPixels(before, await renderFrame(app))).toBe(0);
       });
+    });
+
+    it.runIf(preference === 'webgpu')('keeps grass, which culls on the GPU itself', async () => {
+      const material = new Material3D({ baseColor: 0x40c040, doubleSided: true });
+      const grass = new GrassPipe({ material, size: 8, bladeWidth: 0.2 });
+      await withView(
+        'grass',
+        async (app, view3d) => {
+          view3d.root.addChild(new AmbientLight());
+          view3d.camera.position.set(0, 2, 4);
+          view3d.camera.lookAt({ x: 0, y: 0, z: 0 });
+          const before = await renderFrame(app);
+          expect(brightness(before, SIZE / 2, SIZE / 2)).toBeGreaterThan(64);
+
+          await loseAndRestoreContext(app.renderer);
+          expect(differingPixels(before, await renderFrame(app))).toBe(0);
+        },
+        [grass],
+      );
+      grass.destroy();
+      material.destroy();
     });
 
     it.runIf(preference === 'webgpu')('keeps what shows through a transmissive material', async () => {

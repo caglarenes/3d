@@ -4,6 +4,7 @@ import type { Application, Renderer, WebGLRenderer, WebGPURenderer } from 'pixi.
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import type { DrawPipe } from '~/core/DrawPipe';
+import { RenderPassBit } from '~/core/render-passes/RenderPass';
 import { ColorCubeTexture } from '~/core/textures/ColorCubeTexture';
 import { GrassPipe } from '~/extras/grass/GrassPipe';
 import { CubeGeometry } from '~/geometry/CubeGeometry';
@@ -11,11 +12,16 @@ import { PlaneGeometry } from '~/geometry/PlaneGeometry';
 import { SphereGeometry } from '~/geometry/SphereGeometry';
 import { FlatMaterial } from '~/materials/flat/FlatMaterial';
 import { Material3D } from '~/materials/pbr/Material3D';
+import { Matrix4 } from '~/math/matrix/Matrix4';
 import { gpuCull } from '~/pipes/mesh/cull';
+import { GPU_VISIBILITY_MIN } from '~/pipes/mesh/gpu/cull';
+import { BatchedMesh3D } from '~/scene/BatchedMesh3D';
 import { AmbientLight } from '~/scene/lights/AmbientLight';
 import { DirectionalLight } from '~/scene/lights/DirectionalLight';
 import { Mesh3D } from '~/scene/Mesh3D';
 import { View3D } from '~/scene/View3D';
+
+import { SwarmPipe } from '../../../examples/shaders_compute-pipe/SwarmPipe';
 
 const SIZE = 64;
 
@@ -128,6 +134,48 @@ for (const preference of ['webgpu', 'webgl'] as const) {
         await loseAndRestoreContext(app.renderer);
         expect(differingPixels(before, await renderFrame(app))).toBe(0);
       });
+    });
+
+    it.runIf(preference === 'webgpu')('keeps every instance of a big batch in its place', async () => {
+      await withView('big-batch', async (app, view3d) => {
+        const geometry = new PlaneGeometry({ width: 0.1, height: 0.1 });
+        const material = new FlatMaterial({ baseColor: 0xffffff });
+        const batched = new BatchedMesh3D({ size: GPU_VISIBILITY_MIN });
+        const matrix = new Matrix4();
+        const columns = 80;
+        const rows = GPU_VISIBILITY_MIN / columns;
+        for (let slot = 0; slot < GPU_VISIBILITY_MIN; slot++) {
+          const x = ((slot % columns) / columns) * 2 - 1;
+          const y = (Math.floor(slot / columns) / rows) * 2 - 1;
+          batched.setGeometryAt(slot, geometry);
+          batched.setMaterialAt(slot, material);
+          batched.setMatrixAt(slot, matrix.makeTranslation(x, y, 0));
+          batched.setPassesAt(slot, RenderPassBit.OPAQUE);
+        }
+        view3d.root.addChild(batched);
+        const dispatch = vi.spyOn((app.renderer as WebGPURenderer).compute3d, 'dispatch');
+        const before = await renderFrame(app);
+        expect(dispatch).toHaveBeenCalled();
+        expect(brightness(before, SIZE / 4, SIZE / 2)).toBeGreaterThan(64);
+
+        await loseAndRestoreContext(app.renderer);
+        expect(differingPixels(before, await renderFrame(app))).toBe(0);
+      });
+    });
+
+    it.runIf(preference === 'webgpu')('keeps a custom pipe whose `init` makes a compute pipeline', async () => {
+      const swarm = new SwarmPipe({ count: 64, radius: 0.5, size: 1, color: 0xffffff });
+      await withView(
+        'custom-pipe',
+        async (app) => {
+          const before = await renderFrame(app);
+          expect(brightness(before, SIZE / 2, SIZE / 2)).toBeGreaterThan(64);
+
+          await loseAndRestoreContext(app.renderer);
+          expect(differingPixels(before, await renderFrame(app))).toBe(0);
+        },
+        [swarm],
+      );
     });
 
     it.runIf(preference === 'webgpu')('keeps grass, which culls on the GPU itself', async () => {

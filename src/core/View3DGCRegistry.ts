@@ -25,12 +25,13 @@ export class View3DGCRegistry {
     }
   };
 
-  /** Shadow maps start empty after a context restore, and a light with `update: 'manual'` would leave them so */
-  public refreshShadows(): void {
+  /**
+   * A lost context destroys each View's GPU state. An unloaded View rebuilds it on its next render, which calls
+   * `init` on its pipes again
+   */
+  public unloadViews(): void {
     const views = this._managedViews.items;
-    for (const uid in views) {
-      for (const light of views[uid]?.lights ?? []) light.refreshShadows();
-    }
+    for (const uid in views) views[uid]?.unload();
   }
 
   /** Enrols the View; does nothing for one already enrolled */
@@ -41,8 +42,7 @@ export class View3DGCRegistry {
   /** Unloads every enrolled View; the pipe must call it before freeing the stores their draws bind */
   public destroy(): void {
     TexturePool.off('evict', this._releasePooledTextures);
-    const views = Object.values(this._managedViews.items);
-    for (let i = 0; i < views.length; i++) views[i]?.unload();
+    this.unloadViews();
     this._managedViews.destroy();
   }
 }

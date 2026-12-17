@@ -37,7 +37,7 @@ export class EnvironmentSystem {
 
   /**
    * Pixi has no pixels to upload again for what this system rendered, so a new context needs it rendered anew. Nothing
-   * is destroyed here, since a view's bind group holds the old textures until its next frame
+   * is destroyed here, since the views' bind groups still hold the old textures
    */
   public contextChange(): void {
     for (const source of this._prefilteredEnvironments.keys()) source.off('destroy', this._onEnvironmentDestroy);

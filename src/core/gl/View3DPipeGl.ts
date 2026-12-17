@@ -46,7 +46,7 @@ export class View3DPipeGl implements View3DPipe, InstructionPipe<View3D> {
   }
 
   public contextChange(): void {
-    this._managedViews.refreshShadows();
+    this._managedViews.unloadViews();
   }
 
   public createShadowPass(options: { shadowMapHandle: DepthHandle }): ShadowRenderPassGl {
